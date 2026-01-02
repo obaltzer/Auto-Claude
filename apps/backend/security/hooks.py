@@ -17,10 +17,33 @@ from .profile import get_security_profile
 from .validator import VALIDATORS
 
 
+def bash_security_hook_wrapper(
+    cwd: Path | None,
+):
+    """
+    Returns an async hook function that wraps bash_security_hook with cwd.
+    """
+
+    async def hook(
+        input_data: dict[str, Any],
+        tool_use_id: str | None = None,
+        context: Any | None = None,
+    ) -> dict[str, Any]:
+        return await bash_security_hook(
+            input_data=input_data,
+            tool_use_id=tool_use_id,
+            context=context,
+            cwd=cwd,
+        )
+
+    return hook
+
+
 async def bash_security_hook(
     input_data: dict[str, Any],
     tool_use_id: str | None = None,
     context: Any | None = None,
+    cwd: Path | None = None,
 ) -> dict[str, Any]:
     """
     Pre-tool-use hook that validates bash commands using dynamic allowlist.
@@ -65,16 +88,22 @@ async def bash_security_hook(
     if not command:
         return {}
 
-    # Get the working directory from context or use current directory
+    # Get the working directory from context, explicit argument or use current directory in that order.
     # In the actual client, this would be set by the ClaudeSDKClient
-    cwd = os.getcwd()
+    _cwd = os.getcwd()
+
+    # Get from argument if defined
+    if cwd is not None:
+        _cwd = cwd
+
+    # Get from context if defined
     if context and hasattr(context, "cwd"):
-        cwd = context.cwd
+        _cwd = context.cwd
 
     # Get or create security profile
     # Note: In actual use, spec_dir would be passed through context
     try:
-        profile = get_security_profile(Path(cwd))
+        profile = get_security_profile(Path(_cwd))
     except Exception as e:
         # If profile creation fails, fall back to base commands only
         print(f"Warning: Could not load security profile: {e}")
@@ -96,6 +125,18 @@ async def bash_security_hook(
 
     # Get all allowed commands
     allowed = profile.get_all_allowed_commands()
+
+    # Debug logging
+    print(f"[BASH_SECURITY_HOOK] Project: {_cwd}")
+    print(
+        f"[BASH_SECURITY_HOOK] Detected languages: {profile.detected_stack.languages}"
+    )
+    print(
+        f"[BASH_SECURITY_HOOK] Detected package managers: {profile.detected_stack.package_managers}"
+    )
+    print(f"[BASH_SECURITY_HOOK] Total allowed commands: {len(allowed)}")
+    print(f"[BASH_SECURITY_HOOK] Commands to validate: {commands}")
+    print(f"[BASH_SECURITY_HOOK] Stack commands: {sorted(profile.stack_commands)}")
 
     # Check each command against the allowlist
     for cmd in commands:
